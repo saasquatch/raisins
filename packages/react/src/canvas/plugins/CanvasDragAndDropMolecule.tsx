@@ -335,7 +335,9 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
           const anchor = slotsByNode.get(parentNode)?.[target.slot];
           if (anchor)
             return insertionLineForGap(
-              axis,
+              anchor.prev && anchor.next
+                ? detectAxis([anchor.prev, anchor.next])
+                : axis,
               anchor.prev,
               anchor.next,
               anchor.container ?? parentRect
@@ -470,12 +472,19 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
     }
   );
 
+  // Slot geometry can go stale without a host resize (e.g. late shadow hydration).
+  const MeasureCanvasAtom = atom(null, get => {
+    const iframe = get(CanvasAtoms.IframeAtom);
+    if (iframe.type === 'loaded') iframe.childRpc.measure();
+  });
+
   return {
     GeometryAtom: CanvasAtoms.GeometryAtom,
     DraggingIsActive,
     DropNodeInSlotAtom,
     LastHoveredPlopAtom,
     ResolveDropAtom,
+    MeasureCanvasAtom,
   };
 });
 
@@ -610,12 +619,14 @@ export function useCanvasDragDrop() {
     DropNodeInSlotAtom,
     LastHoveredPlopAtom,
     ResolveDropAtom,
+    MeasureCanvasAtom,
   } = useMolecule(CanvasDragAndDropMolecule);
 
   const isDragging = useAtomValue(DraggingIsActive);
   const resolveDrop = useAtomValue(ResolveDropAtom);
   const setLastHovered = useSetAtom(LastHoveredPlopAtom);
   const dropNode = useSetAtom(DropNodeInSlotAtom);
+  const measureCanvas = useSetAtom(MeasureCanvasAtom);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Mirror of the latest resolved destination so `onDrop` does not depend on
@@ -629,6 +640,7 @@ export function useCanvasDragDrop() {
     const iframe = containerRef.current?.querySelector('iframe');
     if (!iframe) return;
     if (isDragging) {
+      measureCanvas();
       iframe.style.pointerEvents = 'none';
       return () => {
         iframe.style.pointerEvents = '';
@@ -637,7 +649,7 @@ export function useCanvasDragDrop() {
       };
     }
     return undefined;
-  }, [isDragging]);
+  }, [isDragging, measureCanvas]);
 
   // Convert an iframe-relative resolution into wrapper-local overlay geometry.
   const computeOverlay = useCallback(

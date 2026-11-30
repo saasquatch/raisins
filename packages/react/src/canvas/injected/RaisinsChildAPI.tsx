@@ -265,15 +265,13 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
   }
 
   /**
-   * Rendered box of an element, measuring a `<slot>` (always `display:
-   * contents`) by its assigned or fallback content. Undefined when nothing renders.
+   * Rendered box of a node: slots (always `display: contents`) by their flattened
+   * assigned or fallback nodes, text via a Range. Undefined when nothing renders.
    */
-  function renderedRect(el: Element): GeometryRect | undefined {
-    if (el instanceof window.HTMLSlotElement) {
-      const assigned = el.assignedElements({ flatten: true });
-      const content = assigned.length ? assigned : Array.from(el.children);
+  function renderedRect(node: Node): GeometryRect | undefined {
+    if (node instanceof window.HTMLSlotElement) {
       let box: GeometryRect | undefined;
-      for (const child of content) {
+      for (const child of node.assignedNodes({ flatten: true })) {
         const r = renderedRect(child);
         if (!r) continue;
         box = box
@@ -287,8 +285,17 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
       }
       return box;
     }
-    if (el.getClientRects().length === 0) return undefined;
-    return toRect(el.getBoundingClientRect());
+    if (node instanceof window.Text) {
+      if (!node.data.trim()) return undefined;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length
+        ? toRect(range.getBoundingClientRect())
+        : undefined;
+    }
+    if (!(node instanceof window.Element) || node.getClientRects().length === 0)
+      return undefined;
+    return toRect(node.getBoundingClientRect());
   }
 
   function slotAnchors(host: Element, root: ShadowRoot) {
@@ -300,9 +307,9 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
       if (name in anchors) return;
       let prev: GeometryRect | undefined;
       let next: GeometryRect | undefined;
-      for (let s = slot.previousElementSibling; s && !prev; s = s.previousElementSibling)
+      for (let s = slot.previousSibling; s && !prev; s = s.previousSibling)
         prev = renderedRect(s);
-      for (let s = slot.nextElementSibling; s && !next; s = s.nextElementSibling)
+      for (let s = slot.nextSibling; s && !next; s = s.nextSibling)
         next = renderedRect(s);
       anchors[name] = {
         prev,
@@ -346,6 +353,9 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
         } finally {
           dispatchResizeAll();
         }
+      },
+      measure() {
+        dispatchResizeAll();
       },
       /**
        * Sends a message to the child window using the browser's postMessage API.

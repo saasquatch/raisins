@@ -199,6 +199,77 @@ describe("SnabbdomIframeMolecule", () => {
     expect(fields).toMatchObject({ prev: undefined, next: terms?.next });
   });
 
+  it("measures text-only slot content when anchoring empty slots", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+
+    // `label` renders fallback text; the default slot renders assigned light-DOM text
+    canvas.render(
+      h(
+        "x-btn",
+        {
+          attrs: { "data-raisin": "btn" },
+          shadowContent:
+            '<slot name="label">Help text</slot> <slot></slot><slot name="terms"></slot>',
+        } as VNodeData,
+        ["Click"],
+      ),
+    );
+
+    const snapshot = await vi.waitFor(() => {
+      const detail = canvas.onResize.mock.calls
+        .map(([d]) => d)
+        .findLast((d) => d.entries.some((e) => e.slots));
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    const { slots } = snapshot.entries.find(
+      (e) => e.target?.attributes["data-raisin"] === "btn",
+    )!;
+    const { "": defaultSlot, terms } = slots ?? {};
+
+    expect(defaultSlot?.prev).toBeDefined();
+    expect(terms?.prev?.left).toBeGreaterThan(defaultSlot!.prev!.left);
+  });
+
+  it("re-measures slots on demand after a fixed-size host hydrates late", async () => {
+    const canvas = mountCanvas();
+    canvas.setHead(`<script>
+      customElements.define("x-late", class extends HTMLElement {
+        connectedCallback() {
+          setTimeout(() => {
+            this.attachShadow({ mode: "open" }).innerHTML =
+              '<button>Go</button><slot name="terms"></slot>';
+          }, 50);
+        }
+      });
+    </script>`);
+    await loaded(canvas);
+    canvas.render(
+      h("x-late", {
+        attrs: { "data-raisin": "late" },
+        style: { display: "block", height: "100px" },
+      }),
+    );
+    const lateEntries = () =>
+      canvas.onResize.mock.calls
+        .flatMap(([d]) => d.entries)
+        .filter((e) => e.target?.attributes["data-raisin"] === "late");
+    await vi.waitFor(() => expect(lateEntries().length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Hydration didn't resize the host, so nothing re-reported it
+    expect(lateEntries().at(-1)?.slots).toBeUndefined();
+
+    const state = canvas.state();
+    if (state.type !== "loaded") throw new Error("canvas not loaded");
+    await state.childRpc.measure();
+
+    await vi.waitFor(() =>
+      expect(lateEntries().at(-1)?.slots?.["terms"]?.prev).toBeDefined(),
+    );
+  });
+
   it("sizes the iframe to the child's content plus 5px", async () => {
     const canvas = mountCanvas();
     await loaded(canvas);

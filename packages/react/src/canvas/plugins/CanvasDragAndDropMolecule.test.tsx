@@ -33,6 +33,14 @@ const raisinsJson = {
             { name: "terms", title: "Terms" },
           ],
         },
+        {
+          tagName: "x-row",
+          title: "Row",
+          slots: [
+            { name: "a", title: "A" },
+            { name: "b", title: "B" },
+          ],
+        },
         { tagName: "x-check", title: "Check" },
       ],
     },
@@ -41,9 +49,14 @@ const raisinsJson = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const box = (top: number, bottom: number): GeometryRect => ({
-  left: 0,
-  right: 300,
+const box = (
+  top: number,
+  bottom: number,
+  left = 0,
+  right = 300,
+): GeometryRect => ({
+  left,
+  right,
   top,
   bottom,
 });
@@ -63,14 +76,18 @@ const entry = (
   slots,
 });
 
-// <x-form> renders `fields` at the top and the empty `terms` slot near the bottom.
-async function dragCheckOverForm(slots?: Record<string, SlotAnchor>) {
+type Geometry = (
+  hosts: RaisinElementNode[],
+  soul: (node: RaisinElementNode) => string,
+) => GeometryEntry[];
+
+async function dragCheckOver(html: string, geometry: Geometry) {
   vi.stubGlobal("fetch", async (url: string) => ({
     json: async () =>
       url.endsWith("package.json") ? { raisins: "raisins.json" } : raisinsJson,
   }));
   const Config = molecule<Partial<RaisinConfig>>(() => ({
-    HTMLAtom: atom('<x-form><div slot="fields">Name</div></x-form>'),
+    HTMLAtom: atom(html),
     PackagesAtom: atom<Module[]>([{ package: "x-pkg", version: "1.0.0" }]),
   }));
   const wrapper = ({ children }: React.PropsWithChildren) => (
@@ -100,14 +117,10 @@ async function dragCheckOverForm(slots?: Record<string, SlotAnchor>) {
     expect(result.current.meta("x-form").slots).toHaveLength(2),
   );
 
-  const form = result.current.root.children[0] as RaisinElementNode;
-  const field = form.children[0] as RaisinElementNode;
+  const hosts = result.current.root.children as RaisinElementNode[];
   act(() => {
     result.current.setGeometry({
-      entries: [
-        entry(result.current.getSoul(form).id, box(0, 400), slots),
-        entry(result.current.getSoul(field).id, box(10, 50)),
-      ],
+      entries: geometry(hosts, (n) => result.current.getSoul(n).id),
     });
     result.current.setDragged({
       type: "block",
@@ -119,6 +132,16 @@ async function dragCheckOverForm(slots?: Record<string, SlotAnchor>) {
   });
   return result.current.resolve;
 }
+
+// <x-form> renders `fields` at the top and the empty `terms` slot near the bottom.
+const dragCheckOverForm = (slots: Record<string, SlotAnchor>) =>
+  dragCheckOver(
+    '<x-form><div slot="fields">Name</div></x-form>',
+    ([form], soul) => [
+      entry(soul(form!), box(0, 400), slots),
+      entry(soul(form!.children[0] as RaisinElementNode), box(10, 50)),
+    ],
+  );
 
 describe("CanvasDragAndDropMolecule ResolveDropAtom", () => {
   const slots = {
@@ -140,5 +163,23 @@ describe("CanvasDragAndDropMolecule ResolveDropAtom", () => {
     const resolve = await dragCheckOverForm(slots);
 
     expect(resolve(150, 52)).toMatchObject({ destination: { slot: "fields" } });
+  });
+
+  // Shadow row: button | slot a | button | slot b | button, with no light children.
+  it("infers a horizontal axis from shadow neighbours", async () => {
+    const button = (left: number) => box(0, 40, left, left + 100);
+    const row = box(0, 40, 0, 500);
+    const resolve = await dragCheckOver("<x-row></x-row>", ([host], soul) => [
+      entry(soul(host!), row, {
+        a: { prev: button(0), next: button(150), container: row },
+        b: { prev: button(150), next: button(300), container: row },
+      }),
+    ]);
+
+    expect(resolve(275, 20)).toMatchObject({
+      destination: { slot: "b" },
+      line: { axis: "horizontal", x0: 275 },
+    });
+    expect(resolve(125, 20)?.destination.slot).toBe("a");
   });
 });

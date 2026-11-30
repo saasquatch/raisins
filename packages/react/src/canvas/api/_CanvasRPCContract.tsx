@@ -73,6 +73,8 @@ export type ParentRPC = {
 
 export type ChildRPC = {
   render(html: VNode): void;
+  /** Re-sends a full geometry snapshot, for layout that changed without a resize. */
+  measure(): void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   postMessage(data: any, targetOrigin: string): void;
 };
