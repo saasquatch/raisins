@@ -288,7 +288,7 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
       node instanceof window.HTMLSlotElement
         ? node.assignedNodes({ flatten: true })
         : isContents(node)
-        ? Array.from(node.childNodes)
+        ? Array.from((node.shadowRoot ?? node).childNodes)
         : [];
     let box: GeometryRect | undefined;
     for (const child of children) {
@@ -319,22 +319,38 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
     return undefined;
   }
 
+  /** Parent in the flat (rendered) tree: assigned slot, parent element, or shadow host. */
+  function flatParent(node: Element): Element | null {
+    if (node.assignedSlot) return node.assignedSlot;
+    const parent = node.parentNode;
+    if (parent instanceof window.ShadowRoot) return parent.host;
+    return parent instanceof window.Element ? parent : null;
+  }
+
+  function flexAxis(box: Element): SlotAnchor['axis'] {
+    const style = window.getComputedStyle(box);
+    if (!style.display.endsWith('flex')) return undefined;
+    return style.flexDirection.startsWith('column') ? 'vertical' : 'horizontal';
+  }
+
   function slotAnchors(host: Element, root: ShadowRoot) {
     const slots = root.querySelectorAll('slot');
     if (!slots.length) return undefined;
-    const anchors: Record<string, SlotAnchor> = {};
+    const anchors = new Map<string, SlotAnchor>();
     slots.forEach((slot) => {
       const name = slot.getAttribute('name') ?? '';
-      if (name in anchors) return;
-      let box = slot.parentElement;
-      while (box && isContents(box)) box = box.parentElement;
-      anchors[name] = {
+      if (anchors.has(name)) return;
+      // The box that lays the slot out, e.g. inside another host's shadow tree
+      let box = flatParent(slot);
+      while (box && isContents(box)) box = flatParent(box);
+      anchors.set(name, {
         prev: neighbour(slot, 'previousSibling'),
         next: neighbour(slot, 'nextSibling'),
         container: renderedRect(box ?? host),
-      };
+        axis: box ? flexAxis(box) : undefined,
+      });
     });
-    return anchors;
+    return Object.fromEntries(anchors);
   }
 
   function patchAndCache(next: VNode) {

@@ -109,7 +109,11 @@ function detectAxis(rects: Rect[]): Axis {
  * neighbour: the dimension it fills less of in its container (a row item is
  * full-height, a stacked item full-width).
  */
-function anchorAxis({ prev, next, container }: SlotAnchor, fallback: Axis): Axis {
+function anchorAxis(
+  { prev, next, container, axis }: SlotAnchor,
+  fallback: Axis
+): Axis {
+  if (axis) return axis;
   if (prev && next) return detectAxis([prev, next]);
   const only = prev ?? next;
   if (!only || !container) return fallback;
@@ -257,7 +261,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
 
       // node -> rect (iframe-relative), only for souled elements.
       const rectByNode = new Map<RaisinNode, Rect>();
-      const slotsByNode = new Map<RaisinNode, Record<string, SlotAnchor>>();
+      const slotsByNode = new Map<RaisinNode, Map<string, SlotAnchor>>();
       // Injected plop targets (custom-layout containers only, during drags).
       const plopEntries: { rect: Rect; dest: DragPlopDestination }[] = [];
       for (const e of geo.entries) {
@@ -291,7 +295,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
           right: r.right,
           bottom: r.bottom,
         });
-        if (e.slots) slotsByNode.set(node, e.slots);
+        if (e.slots) slotsByNode.set(node, new Map(Object.entries(e.slots)));
       }
       const rectForNode = (n: RaisinNode): Rect | undefined => rectByNode.get(n);
 
@@ -356,7 +360,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
           }
         }
         if (!prevRect && !nextRect) {
-          const anchor = slotsByNode.get(parentNode)?.[target.slot];
+          const anchor = slotsByNode.get(parentNode)?.get(target.slot);
           if (anchor)
             return insertionLineForGap(
               anchorAxis(anchor, axis),

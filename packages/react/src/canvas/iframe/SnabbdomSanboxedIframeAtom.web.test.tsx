@@ -262,6 +262,88 @@ describe("SnabbdomIframeMolecule", () => {
     expect(b?.next?.top).toBeGreaterThanOrEqual(b!.prev!.bottom);
   });
 
+  const latestSlots = (canvas: ReturnType<typeof mountCanvas>, raisin: string) =>
+    vi.waitFor(() => {
+      const slots = canvas.onResize.mock.calls
+        .flatMap(([d]) => d.entries)
+        .filter((e) => e.target?.attributes["data-raisin"] === raisin)
+        .at(-1)?.slots;
+      expect(slots).toBeDefined();
+      return slots!;
+    });
+
+  it("reports the flex axis of the slot's flat-tree layout parent", async () => {
+    const canvas = mountCanvas();
+    // Like mint's <sl-form>: slots are light children of a host that lays them out in its shadow
+    canvas.setHead(`<script>
+      customElements.define("x-flex", class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: "open" }).innerHTML =
+            '<div style="display:flex;flex-direction:column"><slot></slot></div>';
+        }
+      });
+    </script>`);
+    await loaded(canvas);
+    canvas.render(
+      h("x-host", {
+        attrs: { "data-raisin": "host" },
+        shadowContent:
+          '<div style="display:flex"><button>Go</button><slot name="row"></slot></div>' +
+          '<x-flex><button>Go</button><slot name="column"></slot></x-flex>' +
+          '<slot name="flow"></slot>',
+      } as VNodeData),
+    );
+
+    const { row, column, flow } = await latestSlots(canvas, "host");
+
+    expect(row?.axis).toBe("horizontal");
+    expect(column?.axis).toBe("vertical");
+    expect(flow?.axis).toBeUndefined();
+  });
+
+  it("measures a display: contents host through its shadow root", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+    canvas.render(
+      h(
+        "x-host",
+        {
+          attrs: { "data-raisin": "host" },
+          shadowContent: '<slot name="a"></slot><slot name="b"></slot>',
+        } as VNodeData,
+        [
+          h("x-contents", {
+            attrs: { slot: "a" },
+            style: { display: "contents" },
+            shadowContent: '<div style="height:20px">Shadow content</div>',
+          } as VNodeData),
+        ],
+      ),
+    );
+
+    const { b } = await latestSlots(canvas, "host");
+
+    expect(b?.prev).toBeDefined();
+  });
+
+  it("anchors slots named like Object.prototype members", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+    canvas.render(
+      h("x-host", {
+        attrs: { "data-raisin": "host" },
+        shadowContent:
+          '<button>Go</button><slot name="constructor"></slot><slot name="toString"></slot>',
+      } as VNodeData),
+    );
+
+    const slots = await latestSlots(canvas, "host");
+
+    expect(Object.hasOwn(slots, "constructor")).toBe(true);
+    expect(Object.hasOwn(slots, "toString")).toBe(true);
+  });
+
   it("re-measures slots on demand after a fixed-size host hydrates late", async () => {
     const canvas = mountCanvas();
     canvas.setHead(`<script>

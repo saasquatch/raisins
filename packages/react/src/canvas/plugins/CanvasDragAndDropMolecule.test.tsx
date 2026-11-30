@@ -233,4 +233,34 @@ describe("CanvasDragAndDropMolecule ResolveDropAtom", () => {
       line: { axis: "vertical", y0: 55 },
     });
   });
+
+  // Copilot's counter-examples to the fill-ratio guess; the iframe-reported flex axis must win.
+  it.each([
+    {
+      layout: "row",
+      button: box(40, 60, 100, 200),
+      container: box(0, 100),
+      axis: "horizontal",
+      at: [150, 50],
+    },
+    {
+      layout: "column",
+      button: box(0, 40, 0, 100),
+      container: box(0, 40, 0, 500),
+      axis: "vertical",
+      at: [50, 20],
+    },
+  ] as const)(
+    "prefers the reported flex axis in a $layout",
+    async ({ button, container, axis, at }) => {
+      const resolve = await dragCheckOver("<x-row></x-row>", ([host], soul) => [
+        entry(soul(host!), container, {
+          a: { next: button, container, axis },
+          b: { prev: button, container, axis },
+        }),
+      ]);
+
+      expect(resolve(at[0], at[1])?.line.axis).toBe(axis);
+    },
+  );
 });

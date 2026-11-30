@@ -42,6 +42,8 @@ export type SlotAnchor = {
   prev?: GeometryRect;
   next?: GeometryRect;
   container?: GeometryRect;
+  /** Stacking direction from the layout parent's flex direction, when it's a flex container. */
+  axis?: 'horizontal' | 'vertical';
 };
 
 /**
