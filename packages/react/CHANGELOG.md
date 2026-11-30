@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+
+### Patch Changes
+
+- [#63](https://github.com/saasquatch/raisins/pull/63) [`62311c6`](https://github.com/saasquatch/raisins/commit/62311c64510609ef94f63a8d6cdf6aebfb45bb84) Thanks [@00salmon](https://github.com/00salmon)! - Canvas drag-and-drop now drops into empty shadow-DOM slots where they actually render. Previously an empty slot (e.g. a registration form's `terms` slot) had no geometry and fell back to the top of its parent, so drops landed in whichever filled slot was nearest instead. The canvas iframe now reports each `<slot>`'s rendered neighbours (elements, slotted content, text, `display: contents` wrappers and their shadow roots) and its flat-tree layout parent's flex direction on `GeometryEntry.slots`, the drop resolver uses them, preferring the reported flex direction and otherwise inferring the layout axis from them, for slots without light-DOM children, and a fresh geometry snapshot is taken when a drag starts. Layout-axis detection now uses edge separation, so stacked siblings of unequal width are no longer misread as a horizontal row.
+
 ## 2.0.0
 
 ### Major Changes
