@@ -264,27 +264,16 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
     return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
   }
 
+  function isContents(el: Element) {
+    return window.getComputedStyle(el).display === 'contents';
+  }
+
   /**
-   * Rendered box of a node: slots (always `display: contents`) by their flattened
-   * assigned or fallback nodes, text via a Range. Undefined when nothing renders.
+   * Rendered box of a node, text via a Range. Box-less elements (slots,
+   * `display: contents`) are measured by their rendered children, slots by
+   * flattened assigned or fallback nodes. Undefined when nothing renders.
    */
   function renderedRect(node: Node): GeometryRect | undefined {
-    if (node instanceof window.HTMLSlotElement) {
-      let box: GeometryRect | undefined;
-      for (const child of node.assignedNodes({ flatten: true })) {
-        const r = renderedRect(child);
-        if (!r) continue;
-        box = box
-          ? {
-              left: Math.min(box.left, r.left),
-              top: Math.min(box.top, r.top),
-              right: Math.max(box.right, r.right),
-              bottom: Math.max(box.bottom, r.bottom),
-            }
-          : r;
-      }
-      return box;
-    }
     if (node instanceof window.Text) {
       if (!node.data.trim()) return undefined;
       const range = document.createRange();
@@ -293,9 +282,41 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
         ? toRect(range.getBoundingClientRect())
         : undefined;
     }
-    if (!(node instanceof window.Element) || node.getClientRects().length === 0)
-      return undefined;
-    return toRect(node.getBoundingClientRect());
+    if (!(node instanceof window.Element)) return undefined;
+    if (node.getClientRects().length) return toRect(node.getBoundingClientRect());
+    const children =
+      node instanceof window.HTMLSlotElement
+        ? node.assignedNodes({ flatten: true })
+        : isContents(node)
+        ? Array.from(node.childNodes)
+        : [];
+    let box: GeometryRect | undefined;
+    for (const child of children) {
+      const r = renderedRect(child);
+      if (!r) continue;
+      box = box
+        ? {
+            left: Math.min(box.left, r.left),
+            top: Math.min(box.top, r.top),
+            right: Math.max(box.right, r.right),
+            bottom: Math.max(box.bottom, r.bottom),
+          }
+        : r;
+    }
+    return box;
+  }
+
+  /** Nearest rendered sibling, climbing out of `display: contents` parents. */
+  function neighbour(slot: Element, dir: 'previousSibling' | 'nextSibling') {
+    for (let n: Element | null = slot; n; ) {
+      for (let s = n[dir]; s; s = s[dir]) {
+        const r = renderedRect(s);
+        if (r) return r;
+      }
+      const parent: Element | null = n.parentElement;
+      n = parent && isContents(parent) ? parent : null;
+    }
+    return undefined;
   }
 
   function slotAnchors(host: Element, root: ShadowRoot) {
@@ -305,16 +326,12 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
     slots.forEach((slot) => {
       const name = slot.getAttribute('name') ?? '';
       if (name in anchors) return;
-      let prev: GeometryRect | undefined;
-      let next: GeometryRect | undefined;
-      for (let s = slot.previousSibling; s && !prev; s = s.previousSibling)
-        prev = renderedRect(s);
-      for (let s = slot.nextSibling; s && !next; s = s.nextSibling)
-        next = renderedRect(s);
+      let box = slot.parentElement;
+      while (box && isContents(box)) box = box.parentElement;
       anchors[name] = {
-        prev,
-        next,
-        container: renderedRect(slot.parentElement ?? host),
+        prev: neighbour(slot, 'previousSibling'),
+        next: neighbour(slot, 'nextSibling'),
+        container: renderedRect(box ?? host),
       };
     });
     return anchors;

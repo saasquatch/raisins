@@ -182,4 +182,55 @@ describe("CanvasDragAndDropMolecule ResolveDropAtom", () => {
     });
     expect(resolve(125, 20)?.destination.slot).toBe("a");
   });
+
+  it("keeps a vertical axis for stacked neighbours of unequal width", async () => {
+    const resolve = await dragCheckOverForm({
+      ...slots,
+      terms: {
+        prev: box(300, 340),
+        next: box(350, 380, 0, 80),
+        container: box(0, 400),
+      },
+    });
+
+    expect(resolve(150, 52)?.destination.slot).toBe("fields");
+    expect(resolve(150, 344)).toMatchObject({
+      destination: { slot: "terms" },
+      line: { axis: "vertical" },
+    });
+  });
+
+  // Shadow row: slot a | button | slot b, so each slot has one neighbour.
+  it("infers a horizontal axis for slots at the ends of a row", async () => {
+    const row = box(0, 40, 0, 500);
+    const button = box(0, 40, 100, 200);
+    const resolve = await dragCheckOver("<x-row></x-row>", ([host], soul) => [
+      entry(soul(host!), row, {
+        a: { next: button, container: row },
+        b: { prev: button, container: row },
+      }),
+    ]);
+
+    expect(resolve(210, 10)).toMatchObject({
+      destination: { slot: "b" },
+      line: { axis: "horizontal", x0: 200 },
+    });
+    expect(resolve(90, 10)?.destination.slot).toBe("a");
+  });
+
+  it("keeps a vertical axis for stacked light-DOM children of unequal width", async () => {
+    const resolve = await dragCheckOver(
+      '<x-form><div slot="fields">Name</div><div slot="fields">Go</div></x-form>',
+      ([form], soul) => [
+        entry(soul(form!), box(0, 400)),
+        entry(soul(form!.children[0] as RaisinElementNode), box(10, 50)),
+        entry(soul(form!.children[1] as RaisinElementNode), box(60, 90, 0, 80)),
+      ],
+    );
+
+    expect(resolve(150, 55)).toMatchObject({
+      destination: { slot: "fields", idx: 1 },
+      line: { axis: "vertical", y0: 55 },
+    });
+  });
 });

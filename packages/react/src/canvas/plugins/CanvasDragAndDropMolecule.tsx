@@ -79,21 +79,45 @@ function bbox(rects: Rect[]): Rect | undefined {
 }
 
 /**
- * Detect whether sibling rects are laid out vertically or horizontally by
- * summing absolute center-to-center deltas along each axis. Fewer than two
- * rects defaults to vertical (the common email-layout case).
+ * Detect whether sibling rects are laid out vertically or horizontally. Each
+ * adjacent pair votes for the axis it's separated on while overlapping on the
+ * other; with no clear-cut pairs (or a tie), the larger summed
+ * center-to-center delta wins. Fewer than two rects defaults to vertical (the
+ * common email-layout case).
  */
 function detectAxis(rects: Rect[]): Axis {
   if (rects.length < 2) return 'vertical';
+  let votes = 0;
   let dx = 0;
   let dy = 0;
   for (let i = 1; i < rects.length; i++) {
     const a = rects[i - 1];
     const b = rects[i];
+    const vGap = Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom);
+    const hGap = Math.max(a.left, b.left) - Math.min(a.right, b.right);
+    if (vGap >= 0 && hGap < 0) votes--;
+    else if (hGap >= 0 && vGap < 0) votes++;
     dx += Math.abs((b.left + b.right) / 2 - (a.left + a.right) / 2);
     dy += Math.abs((b.top + b.bottom) / 2 - (a.top + a.bottom) / 2);
   }
+  if (votes) return votes > 0 ? 'horizontal' : 'vertical';
   return dx > dy ? 'horizontal' : 'vertical';
+}
+
+/**
+ * Layout axis around an empty slot. Two neighbours: as for siblings. One
+ * neighbour: the dimension it fills less of in its container (a row item is
+ * full-height, a stacked item full-width).
+ */
+function anchorAxis({ prev, next, container }: SlotAnchor, fallback: Axis): Axis {
+  if (prev && next) return detectAxis([prev, next]);
+  const only = prev ?? next;
+  if (!only || !container) return fallback;
+  const widthShare =
+    (only.right - only.left) / Math.max(1, container.right - container.left);
+  const heightShare =
+    (only.bottom - only.top) / Math.max(1, container.bottom - container.top);
+  return heightShare > widthShare ? 'horizontal' : 'vertical';
 }
 
 /** Shortest distance from a point to a line segment. */
@@ -335,9 +359,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
           const anchor = slotsByNode.get(parentNode)?.[target.slot];
           if (anchor)
             return insertionLineForGap(
-              anchor.prev && anchor.next
-                ? detectAxis([anchor.prev, anchor.next])
-                : axis,
+              anchorAxis(anchor, axis),
               anchor.prev,
               anchor.next,
               anchor.container ?? parentRect

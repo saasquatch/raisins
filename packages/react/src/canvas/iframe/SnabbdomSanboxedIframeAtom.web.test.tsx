@@ -232,6 +232,36 @@ describe("SnabbdomIframeMolecule", () => {
     expect(terms?.prev?.left).toBeGreaterThan(defaultSlot!.prev!.left);
   });
 
+  it("sees through display: contents wrappers around and between slots", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+
+    canvas.render(
+      h("x-wrap", {
+        attrs: { "data-raisin": "wrap" },
+        shadowContent:
+          '<div style="display:contents"><slot name="a"></slot></div>' +
+          '<div style="display:contents"><div style="height:20px">Content</div></div>' +
+          '<slot name="b"></slot><button style="display:block">Go</button>',
+      } as VNodeData),
+    );
+
+    const snapshot = await vi.waitFor(() => {
+      const detail = canvas.onResize.mock.calls
+        .map(([d]) => d)
+        .findLast((d) => d.entries.some((e) => e.slots));
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    const { a, b } =
+      snapshot.entries.find((e) => e.target?.attributes["data-raisin"] === "wrap")!
+        .slots ?? {};
+
+    expect(a?.next).toBeDefined();
+    expect(b?.prev).toEqual(a?.next);
+    expect(b?.next?.top).toBeGreaterThanOrEqual(b!.prev!.bottom);
+  });
+
   it("re-measures slots on demand after a fixed-size host hydrates late", async () => {
     const canvas = mountCanvas();
     canvas.setHead(`<script>
