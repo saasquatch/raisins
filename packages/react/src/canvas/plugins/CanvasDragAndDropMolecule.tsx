@@ -7,6 +7,7 @@ import {
   type RaisinNodeWithChildren,
 } from '@raisins/core';
 import type { CustomElement } from '@raisins/schema/schema';
+import type { SlotAnchor } from '../api/_CanvasRPCContract.tsx';
 import { atom, type Atom, useAtomValue, useSetAtom } from 'jotai';
 import { molecule, useMolecule } from 'bunshi/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -78,21 +79,49 @@ function bbox(rects: Rect[]): Rect | undefined {
 }
 
 /**
- * Detect whether sibling rects are laid out vertically or horizontally by
- * summing absolute center-to-center deltas along each axis. Fewer than two
- * rects defaults to vertical (the common email-layout case).
+ * Detect whether sibling rects are laid out vertically or horizontally. Each
+ * adjacent pair votes for the axis it's separated on while overlapping on the
+ * other; with no clear-cut pairs (or a tie), the larger summed
+ * center-to-center delta wins. Fewer than two rects defaults to vertical (the
+ * common email-layout case).
  */
 function detectAxis(rects: Rect[]): Axis {
   if (rects.length < 2) return 'vertical';
+  let votes = 0;
   let dx = 0;
   let dy = 0;
   for (let i = 1; i < rects.length; i++) {
     const a = rects[i - 1];
     const b = rects[i];
+    const vGap = Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom);
+    const hGap = Math.max(a.left, b.left) - Math.min(a.right, b.right);
+    if (vGap >= 0 && hGap < 0) votes--;
+    else if (hGap >= 0 && vGap < 0) votes++;
     dx += Math.abs((b.left + b.right) / 2 - (a.left + a.right) / 2);
     dy += Math.abs((b.top + b.bottom) / 2 - (a.top + a.bottom) / 2);
   }
+  if (votes) return votes > 0 ? 'horizontal' : 'vertical';
   return dx > dy ? 'horizontal' : 'vertical';
+}
+
+/**
+ * Layout axis around an empty slot. Two neighbours: as for siblings. One
+ * neighbour: the dimension it fills less of in its container (a row item is
+ * full-height, a stacked item full-width).
+ */
+function anchorAxis(
+  { prev, next, container, axis }: SlotAnchor,
+  fallback: Axis
+): Axis {
+  if (axis) return axis;
+  if (prev && next) return detectAxis([prev, next]);
+  const only = prev ?? next;
+  if (!only || !container) return fallback;
+  const widthShare =
+    (only.right - only.left) / Math.max(1, container.right - container.left);
+  const heightShare =
+    (only.bottom - only.top) / Math.max(1, container.bottom - container.top);
+  return heightShare > widthShare ? 'horizontal' : 'vertical';
 }
 
 /** Shortest distance from a point to a line segment. */
@@ -232,6 +261,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
 
       // node -> rect (iframe-relative), only for souled elements.
       const rectByNode = new Map<RaisinNode, Rect>();
+      const slotsByNode = new Map<RaisinNode, Map<string, SlotAnchor>>();
       // Injected plop targets (custom-layout containers only, during drags).
       const plopEntries: { rect: Rect; dest: DragPlopDestination }[] = [];
       for (const e of geo.entries) {
@@ -265,6 +295,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
           right: r.right,
           bottom: r.bottom,
         });
+        if (e.slots) slotsByNode.set(node, new Map(Object.entries(e.slots)));
       }
       const rectForNode = (n: RaisinNode): Rect | undefined => rectByNode.get(n);
 
@@ -327,6 +358,16 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
             nextRect = rectForNode(ch);
             if (nextRect) break;
           }
+        }
+        if (!prevRect && !nextRect) {
+          const anchor = slotsByNode.get(parentNode)?.get(target.slot);
+          if (anchor)
+            return insertionLineForGap(
+              anchorAxis(anchor, axis),
+              anchor.prev,
+              anchor.next,
+              anchor.container ?? parentRect
+            );
         }
         return insertionLineForGap(axis, prevRect, nextRect, parentRect);
       };
@@ -457,12 +498,19 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
     }
   );
 
+  // Slot geometry can go stale without a host resize (e.g. late shadow hydration).
+  const MeasureCanvasAtom = atom(null, get => {
+    const iframe = get(CanvasAtoms.IframeAtom);
+    if (iframe.type === 'loaded') iframe.childRpc.measure();
+  });
+
   return {
     GeometryAtom: CanvasAtoms.GeometryAtom,
     DraggingIsActive,
     DropNodeInSlotAtom,
     LastHoveredPlopAtom,
     ResolveDropAtom,
+    MeasureCanvasAtom,
   };
 });
 
@@ -597,12 +645,14 @@ export function useCanvasDragDrop() {
     DropNodeInSlotAtom,
     LastHoveredPlopAtom,
     ResolveDropAtom,
+    MeasureCanvasAtom,
   } = useMolecule(CanvasDragAndDropMolecule);
 
   const isDragging = useAtomValue(DraggingIsActive);
   const resolveDrop = useAtomValue(ResolveDropAtom);
   const setLastHovered = useSetAtom(LastHoveredPlopAtom);
   const dropNode = useSetAtom(DropNodeInSlotAtom);
+  const measureCanvas = useSetAtom(MeasureCanvasAtom);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // Mirror of the latest resolved destination so `onDrop` does not depend on
@@ -616,6 +666,7 @@ export function useCanvasDragDrop() {
     const iframe = containerRef.current?.querySelector('iframe');
     if (!iframe) return;
     if (isDragging) {
+      measureCanvas();
       iframe.style.pointerEvents = 'none';
       return () => {
         iframe.style.pointerEvents = '';
@@ -624,7 +675,7 @@ export function useCanvasDragDrop() {
       };
     }
     return undefined;
-  }, [isDragging]);
+  }, [isDragging, measureCanvas]);
 
   // Convert an iframe-relative resolution into wrapper-local overlay geometry.
   const computeOverlay = useCallback(

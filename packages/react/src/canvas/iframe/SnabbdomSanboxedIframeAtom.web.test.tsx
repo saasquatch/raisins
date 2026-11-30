@@ -3,7 +3,7 @@ import { molecule, ScopeProvider, useMolecule } from "bunshi/react";
 import { atom, createStore, Provider, useAtom } from "jotai";
 import penpalUrl from "penpal/dist/penpal.min.js?url";
 import React from "react";
-import { h, type VNode } from "snabbdom";
+import { h, type VNode, type VNodeData } from "snabbdom";
 import snabbdomUrl from "snabbdom?url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -156,6 +156,229 @@ describe("SnabbdomIframeMolecule", () => {
           ]),
         }),
       ),
+    );
+  });
+
+  it("reports where empty shadow-DOM slots render", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+
+    canvas.render(
+      h(
+        "x-form",
+        {
+          attrs: { "data-raisin": "form" },
+          shadowContent:
+            '<slot name="fields"></slot><slot name="optin"></slot><slot name="terms"></slot><button style="display:block;height:30px">Go</button>',
+        } as VNodeData,
+        [h("div", { attrs: { slot: "fields", "data-raisin": "field" }, style: { height: "20px" } })],
+      ),
+    );
+
+    const snapshot = await vi.waitFor(() => {
+      const detail = canvas.onResize.mock.calls
+        .map(([d]) => d)
+        .findLast((d) => d.entries.some((e) => e.slots));
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    const byRaisin = (name: string) =>
+      snapshot.entries.find((e) => e.target?.attributes["data-raisin"] === name)!;
+    const { fields, optin, terms } = byRaisin("form").slots ?? {};
+    const field = byRaisin("field").contentRect;
+
+    // Empty slots skip each other and measure the filled slot by its content
+    expect(terms?.prev).toEqual({
+      left: field.left,
+      top: field.top,
+      right: field.right,
+      bottom: field.bottom,
+    });
+    expect(optin).toEqual(terms);
+    expect(terms?.next?.top).toBeGreaterThanOrEqual(field.bottom);
+    expect(fields).toMatchObject({ prev: undefined, next: terms?.next });
+  });
+
+  it("measures text-only slot content when anchoring empty slots", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+
+    // `label` renders fallback text; the default slot renders assigned light-DOM text
+    canvas.render(
+      h(
+        "x-btn",
+        {
+          attrs: { "data-raisin": "btn" },
+          shadowContent:
+            '<slot name="label">Help text</slot> <slot></slot><slot name="terms"></slot>',
+        } as VNodeData,
+        ["Click"],
+      ),
+    );
+
+    const snapshot = await vi.waitFor(() => {
+      const detail = canvas.onResize.mock.calls
+        .map(([d]) => d)
+        .findLast((d) => d.entries.some((e) => e.slots));
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    const { slots } = snapshot.entries.find(
+      (e) => e.target?.attributes["data-raisin"] === "btn",
+    )!;
+    const { "": defaultSlot, terms } = slots ?? {};
+
+    expect(defaultSlot?.prev).toBeDefined();
+    expect(terms?.prev?.left).toBeGreaterThan(defaultSlot!.prev!.left);
+  });
+
+  it("sees through display: contents wrappers around and between slots", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+
+    canvas.render(
+      h("x-wrap", {
+        attrs: { "data-raisin": "wrap" },
+        shadowContent:
+          '<div style="display:contents"><slot name="a"></slot></div>' +
+          '<div style="display:contents"><div style="height:20px">Content</div></div>' +
+          '<slot name="b"></slot><button style="display:block">Go</button>',
+      } as VNodeData),
+    );
+
+    const snapshot = await vi.waitFor(() => {
+      const detail = canvas.onResize.mock.calls
+        .map(([d]) => d)
+        .findLast((d) => d.entries.some((e) => e.slots));
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    const { a, b } =
+      snapshot.entries.find((e) => e.target?.attributes["data-raisin"] === "wrap")!
+        .slots ?? {};
+
+    expect(a?.next).toBeDefined();
+    expect(b?.prev).toEqual(a?.next);
+    expect(b?.next?.top).toBeGreaterThanOrEqual(b!.prev!.bottom);
+  });
+
+  const latestSlots = (canvas: ReturnType<typeof mountCanvas>, raisin: string) =>
+    vi.waitFor(() => {
+      const slots = canvas.onResize.mock.calls
+        .flatMap(([d]) => d.entries)
+        .filter((e) => e.target?.attributes["data-raisin"] === raisin)
+        .at(-1)?.slots;
+      expect(slots).toBeDefined();
+      return slots!;
+    });
+
+  it("reports the flex axis of the slot's flat-tree layout parent", async () => {
+    const canvas = mountCanvas();
+    // Like mint's <sl-form>: slots are light children of a host that lays them out in its shadow
+    canvas.setHead(`<script>
+      customElements.define("x-flex", class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: "open" }).innerHTML =
+            '<div style="display:flex;flex-direction:column"><slot></slot></div>';
+        }
+      });
+    </script>`);
+    await loaded(canvas);
+    canvas.render(
+      h("x-host", {
+        attrs: { "data-raisin": "host" },
+        shadowContent:
+          '<div style="display:flex"><button>Go</button><slot name="row"></slot></div>' +
+          '<x-flex><button>Go</button><slot name="column"></slot></x-flex>' +
+          '<slot name="flow"></slot>',
+      } as VNodeData),
+    );
+
+    const { row, column, flow } = await latestSlots(canvas, "host");
+
+    expect(row?.axis).toBe("horizontal");
+    expect(column?.axis).toBe("vertical");
+    expect(flow?.axis).toBeUndefined();
+  });
+
+  it("measures a display: contents host through its shadow root", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+    canvas.render(
+      h(
+        "x-host",
+        {
+          attrs: { "data-raisin": "host" },
+          shadowContent: '<slot name="a"></slot><slot name="b"></slot>',
+        } as VNodeData,
+        [
+          h("x-contents", {
+            attrs: { slot: "a" },
+            style: { display: "contents" },
+            shadowContent: '<div style="height:20px">Shadow content</div>',
+          } as VNodeData),
+        ],
+      ),
+    );
+
+    const { b } = await latestSlots(canvas, "host");
+
+    expect(b?.prev).toBeDefined();
+  });
+
+  it("anchors slots named like Object.prototype members", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+    canvas.render(
+      h("x-host", {
+        attrs: { "data-raisin": "host" },
+        shadowContent:
+          '<button>Go</button><slot name="constructor"></slot><slot name="toString"></slot>',
+      } as VNodeData),
+    );
+
+    const slots = await latestSlots(canvas, "host");
+
+    expect(Object.hasOwn(slots, "constructor")).toBe(true);
+    expect(Object.hasOwn(slots, "toString")).toBe(true);
+  });
+
+  it("re-measures slots on demand after a fixed-size host hydrates late", async () => {
+    const canvas = mountCanvas();
+    canvas.setHead(`<script>
+      customElements.define("x-late", class extends HTMLElement {
+        connectedCallback() {
+          setTimeout(() => {
+            this.attachShadow({ mode: "open" }).innerHTML =
+              '<button>Go</button><slot name="terms"></slot>';
+          }, 50);
+        }
+      });
+    </script>`);
+    await loaded(canvas);
+    canvas.render(
+      h("x-late", {
+        attrs: { "data-raisin": "late" },
+        style: { display: "block", height: "100px" },
+      }),
+    );
+    const lateEntries = () =>
+      canvas.onResize.mock.calls
+        .flatMap(([d]) => d.entries)
+        .filter((e) => e.target?.attributes["data-raisin"] === "late");
+    await vi.waitFor(() => expect(lateEntries().length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Hydration didn't resize the host, so nothing re-reported it
+    expect(lateEntries().at(-1)?.slots).toBeUndefined();
+
+    const state = canvas.state();
+    if (state.type !== "loaded") throw new Error("canvas not loaded");
+    await state.childRpc.measure();
+
+    await vi.waitFor(() =>
+      expect(lateEntries().at(-1)?.slots?.["terms"]?.prev).toBeDefined(),
     );
   });
 

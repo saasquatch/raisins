@@ -19,6 +19,31 @@ export type GeometryEntry = {
   target?: {
     attributes: Record<string, string>;
   };
+  /**
+   * Where each `<slot>` in the element's shadow tree renders, keyed by slot
+   * name (`''` for the default slot). Lets drops target empty slots, which
+   * have no light-DOM children to measure.
+   */
+  slots?: Record<string, SlotAnchor>;
+};
+
+export type GeometryRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+
+/**
+ * Nearest rendered siblings around a slot in its shadow tree, plus the box
+ * that contains it.
+ */
+export type SlotAnchor = {
+  prev?: GeometryRect;
+  next?: GeometryRect;
+  container?: GeometryRect;
+  /** Stacking direction from the layout parent's flex direction, when it's a flex container. */
+  axis?: 'horizontal' | 'vertical';
 };
 
 /**
@@ -50,6 +75,8 @@ export type ParentRPC = {
 
 export type ChildRPC = {
   render(html: VNode): void;
+  /** Re-sends a full geometry snapshot, for layout that changed without a resize. */
+  measure(): void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   postMessage(data: any, targetOrigin: string): void;
 };

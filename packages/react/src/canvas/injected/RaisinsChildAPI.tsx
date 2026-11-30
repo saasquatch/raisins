@@ -12,7 +12,9 @@ import type { DOMAPI, Module, VNode, VNodeData } from 'snabbdom';
 import type {
   ChildRPC,
   GeometryEntry,
+  GeometryRect,
   ParentRPC,
+  SlotAnchor,
 } from '../api/_CanvasRPCContract.tsx';
 import type { Props } from './childApiSrc.tsx';
 
@@ -249,11 +251,106 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
                   }
                 : undefined,
             };
+            const slots = e.shadowRoot && slotAnchors(e, e.shadowRoot);
+            if (slots) mappedEntry.slots = slots;
             return mappedEntry;
           }),
         },
       })
     );
+  }
+
+  function toRect(r: DOMRect): GeometryRect {
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
+  function isContents(el: Element) {
+    return window.getComputedStyle(el).display === 'contents';
+  }
+
+  /**
+   * Rendered box of a node, text via a Range. Box-less elements (slots,
+   * `display: contents`) are measured by their rendered children, slots by
+   * flattened assigned or fallback nodes. Undefined when nothing renders.
+   */
+  function renderedRect(node: Node): GeometryRect | undefined {
+    if (node instanceof window.Text) {
+      if (!node.data.trim()) return undefined;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length
+        ? toRect(range.getBoundingClientRect())
+        : undefined;
+    }
+    if (!(node instanceof window.Element)) return undefined;
+    if (node.getClientRects().length) return toRect(node.getBoundingClientRect());
+    const children =
+      node instanceof window.HTMLSlotElement
+        ? node.assignedNodes({ flatten: true })
+        : isContents(node)
+        ? Array.from((node.shadowRoot ?? node).childNodes)
+        : [];
+    let box: GeometryRect | undefined;
+    for (const child of children) {
+      const r = renderedRect(child);
+      if (!r) continue;
+      box = box
+        ? {
+            left: Math.min(box.left, r.left),
+            top: Math.min(box.top, r.top),
+            right: Math.max(box.right, r.right),
+            bottom: Math.max(box.bottom, r.bottom),
+          }
+        : r;
+    }
+    return box;
+  }
+
+  /** Nearest rendered sibling, climbing out of `display: contents` parents. */
+  function neighbour(slot: Element, dir: 'previousSibling' | 'nextSibling') {
+    for (let n: Element | null = slot; n; ) {
+      for (let s = n[dir]; s; s = s[dir]) {
+        const r = renderedRect(s);
+        if (r) return r;
+      }
+      const parent: Element | null = n.parentElement;
+      n = parent && isContents(parent) ? parent : null;
+    }
+    return undefined;
+  }
+
+  /** Parent in the flat (rendered) tree: assigned slot, parent element, or shadow host. */
+  function flatParent(node: Element): Element | null {
+    if (node.assignedSlot) return node.assignedSlot;
+    const parent = node.parentNode;
+    if (parent instanceof window.ShadowRoot) return parent.host;
+    return parent instanceof window.Element ? parent : null;
+  }
+
+  function flexAxis(box: Element): SlotAnchor['axis'] {
+    const style = window.getComputedStyle(box);
+    if (!style.display.endsWith('flex')) return undefined;
+    return style.flexDirection.startsWith('column') ? 'vertical' : 'horizontal';
+  }
+
+  function slotAnchors(host: Element, root: ShadowRoot) {
+    const slots = root.querySelectorAll('slot');
+    if (!slots.length) return undefined;
+    const anchors = new Map<string, SlotAnchor>();
+    slots.forEach((slot) => {
+      const name = slot.getAttribute('name') ?? '';
+      if (anchors.has(name)) return;
+      // The box that lays the slot out, e.g. inside another host's shadow tree
+      let box = flatParent(slot);
+      while (box && isContents(box)) box = flatParent(box);
+      anchors.set(name, {
+        prev: neighbour(slot, 'previousSibling'),
+        next: neighbour(slot, 'nextSibling'),
+        container: renderedRect(box ?? host),
+        axis: box ? flexAxis(box) : undefined,
+      });
+    });
+    return Object.fromEntries(anchors);
   }
 
   function patchAndCache(next: VNode) {
@@ -289,6 +386,9 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
         } finally {
           dispatchResizeAll();
         }
+      },
+      measure() {
+        dispatchResizeAll();
       },
       /**
        * Sends a message to the child window using the browser's postMessage API.
