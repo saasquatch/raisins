@@ -7,6 +7,7 @@ import {
   type RaisinNodeWithChildren,
 } from '@raisins/core';
 import type { CustomElement } from '@raisins/schema/schema';
+import type { SlotAnchor } from '../api/_CanvasRPCContract.tsx';
 import { atom, type Atom, useAtomValue, useSetAtom } from 'jotai';
 import { molecule, useMolecule } from 'bunshi/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -232,6 +233,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
 
       // node -> rect (iframe-relative), only for souled elements.
       const rectByNode = new Map<RaisinNode, Rect>();
+      const slotsByNode = new Map<RaisinNode, Record<string, SlotAnchor>>();
       // Injected plop targets (custom-layout containers only, during drags).
       const plopEntries: { rect: Rect; dest: DragPlopDestination }[] = [];
       for (const e of geo.entries) {
@@ -265,6 +267,7 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
           right: r.right,
           bottom: r.bottom,
         });
+        if (e.slots) slotsByNode.set(node, e.slots);
       }
       const rectForNode = (n: RaisinNode): Rect | undefined => rectByNode.get(n);
 
@@ -327,6 +330,16 @@ export const CanvasDragAndDropMolecule = molecule(getMol => {
             nextRect = rectForNode(ch);
             if (nextRect) break;
           }
+        }
+        if (!prevRect && !nextRect) {
+          const anchor = slotsByNode.get(parentNode)?.[target.slot];
+          if (anchor)
+            return insertionLineForGap(
+              axis,
+              anchor.prev,
+              anchor.next,
+              anchor.container ?? parentRect
+            );
         }
         return insertionLineForGap(axis, prevRect, nextRect, parentRect);
       };

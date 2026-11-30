@@ -12,7 +12,9 @@ import type { DOMAPI, Module, VNode, VNodeData } from 'snabbdom';
 import type {
   ChildRPC,
   GeometryEntry,
+  GeometryRect,
   ParentRPC,
+  SlotAnchor,
 } from '../api/_CanvasRPCContract.tsx';
 import type { Props } from './childApiSrc.tsx';
 
@@ -249,11 +251,66 @@ export const ChildAPIModule: string = function RaisinsChildAPI() {
                   }
                 : undefined,
             };
+            const slots = e.shadowRoot && slotAnchors(e, e.shadowRoot);
+            if (slots) mappedEntry.slots = slots;
             return mappedEntry;
           }),
         },
       })
     );
+  }
+
+  function toRect(r: DOMRect): GeometryRect {
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
+  /**
+   * Rendered box of an element, measuring a `<slot>` (always `display:
+   * contents`) by its assigned or fallback content. Undefined when nothing renders.
+   */
+  function renderedRect(el: Element): GeometryRect | undefined {
+    if (el instanceof window.HTMLSlotElement) {
+      const assigned = el.assignedElements({ flatten: true });
+      const content = assigned.length ? assigned : Array.from(el.children);
+      let box: GeometryRect | undefined;
+      for (const child of content) {
+        const r = renderedRect(child);
+        if (!r) continue;
+        box = box
+          ? {
+              left: Math.min(box.left, r.left),
+              top: Math.min(box.top, r.top),
+              right: Math.max(box.right, r.right),
+              bottom: Math.max(box.bottom, r.bottom),
+            }
+          : r;
+      }
+      return box;
+    }
+    if (el.getClientRects().length === 0) return undefined;
+    return toRect(el.getBoundingClientRect());
+  }
+
+  function slotAnchors(host: Element, root: ShadowRoot) {
+    const slots = root.querySelectorAll('slot');
+    if (!slots.length) return undefined;
+    const anchors: Record<string, SlotAnchor> = {};
+    slots.forEach((slot) => {
+      const name = slot.getAttribute('name') ?? '';
+      if (name in anchors) return;
+      let prev: GeometryRect | undefined;
+      let next: GeometryRect | undefined;
+      for (let s = slot.previousElementSibling; s && !prev; s = s.previousElementSibling)
+        prev = renderedRect(s);
+      for (let s = slot.nextElementSibling; s && !next; s = s.nextElementSibling)
+        next = renderedRect(s);
+      anchors[name] = {
+        prev,
+        next,
+        container: renderedRect(slot.parentElement ?? host),
+      };
+    });
+    return anchors;
   }
 
   function patchAndCache(next: VNode) {

@@ -3,7 +3,7 @@ import { molecule, ScopeProvider, useMolecule } from "bunshi/react";
 import { atom, createStore, Provider, useAtom } from "jotai";
 import penpalUrl from "penpal/dist/penpal.min.js?url";
 import React from "react";
-import { h, type VNode } from "snabbdom";
+import { h, type VNode, type VNodeData } from "snabbdom";
 import snabbdomUrl from "snabbdom?url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -157,6 +157,46 @@ describe("SnabbdomIframeMolecule", () => {
         }),
       ),
     );
+  });
+
+  it("reports where empty shadow-DOM slots render", async () => {
+    const canvas = mountCanvas();
+    await loaded(canvas);
+
+    canvas.render(
+      h(
+        "x-form",
+        {
+          attrs: { "data-raisin": "form" },
+          shadowContent:
+            '<slot name="fields"></slot><slot name="optin"></slot><slot name="terms"></slot><button style="display:block;height:30px">Go</button>',
+        } as VNodeData,
+        [h("div", { attrs: { slot: "fields", "data-raisin": "field" }, style: { height: "20px" } })],
+      ),
+    );
+
+    const snapshot = await vi.waitFor(() => {
+      const detail = canvas.onResize.mock.calls
+        .map(([d]) => d)
+        .findLast((d) => d.entries.some((e) => e.slots));
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    const byRaisin = (name: string) =>
+      snapshot.entries.find((e) => e.target?.attributes["data-raisin"] === name)!;
+    const { fields, optin, terms } = byRaisin("form").slots ?? {};
+    const field = byRaisin("field").contentRect;
+
+    // Empty slots skip each other and measure the filled slot by its content
+    expect(terms?.prev).toEqual({
+      left: field.left,
+      top: field.top,
+      right: field.right,
+      bottom: field.bottom,
+    });
+    expect(optin).toEqual(terms);
+    expect(terms?.next?.top).toBeGreaterThanOrEqual(field.bottom);
+    expect(fields).toMatchObject({ prev: undefined, next: terms?.next });
   });
 
   it("sizes the iframe to the child's content plus 5px", async () => {

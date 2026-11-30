@@ -19,6 +19,29 @@ export type GeometryEntry = {
   target?: {
     attributes: Record<string, string>;
   };
+  /**
+   * Where each `<slot>` in the element's shadow tree renders, keyed by slot
+   * name (`''` for the default slot). Lets drops target empty slots, which
+   * have no light-DOM children to measure.
+   */
+  slots?: Record<string, SlotAnchor>;
+};
+
+export type GeometryRect = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+
+/**
+ * Nearest rendered siblings around a slot in its shadow tree, plus the box
+ * that contains it.
+ */
+export type SlotAnchor = {
+  prev?: GeometryRect;
+  next?: GeometryRect;
+  container?: GeometryRect;
 };
 
 /**
